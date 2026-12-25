@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net.Mime;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using Jellyfin.Plugin.LDAP_Auth.Api.Models;
 using MediaBrowser.Common;
 using MediaBrowser.Common.Api;
@@ -50,7 +51,7 @@ namespace Jellyfin.Plugin.LDAP_Auth.Api
         [HttpPost("TestServerBind")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
-        public IActionResult TestServerBind([FromBody] ServerConnectionInfo body)
+        public async Task<IActionResult> TestServerBind([FromBody] ServerConnectionInfo body)
         {
             var configuration = LdapPlugin.Instance.Configuration;
             configuration.LdapServer = body.LdapServer;
@@ -68,7 +69,7 @@ namespace Jellyfin.Plugin.LDAP_Auth.Api
             configuration.LdapRootCaPath = body.LdapRootCaPath;
             LdapPlugin.Instance.UpdateConfiguration(configuration);
 
-            return Ok(_ldapAuthenticationProvider.TestServerBind());
+            return Ok(await _ldapAuthenticationProvider.TestServerBind().ConfigureAwait(false));
         }
 
         /// <summary>
@@ -90,7 +91,7 @@ namespace Jellyfin.Plugin.LDAP_Auth.Api
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-        public IActionResult TestLdapFilters([FromBody] UserFilterInfo body)
+        public async Task<IActionResult> TestLdapFilters([FromBody] UserFilterInfo body)
         {
             var configuration = LdapPlugin.Instance.Configuration;
             configuration.LdapSearchFilter = body.LdapSearchFilter;
@@ -103,14 +104,14 @@ namespace Jellyfin.Plugin.LDAP_Auth.Api
             {
                 var response = new LdapFilterResponse();
 
-                var users = _ldapAuthenticationProvider.GetFilteredUsers(configuration.LdapSearchFilter).ToHashSet();
+                var users = (await _ldapAuthenticationProvider.GetFilteredUsers(configuration.LdapSearchFilter).ConfigureAwait(false)).ToHashSet();
                 response.Users = users.Count;
                 usersComplete = true;
 
                 HashSet<string> admins = new HashSet<string>();
                 if (!string.IsNullOrEmpty(configuration.LdapAdminFilter) && !string.Equals(configuration.LdapAdminFilter, "_disabled_", StringComparison.Ordinal))
                 {
-                    admins = _ldapAuthenticationProvider.GetFilteredUsers(configuration.LdapAdminFilter).ToHashSet();
+                    admins = (await _ldapAuthenticationProvider.GetFilteredUsers(configuration.LdapAdminFilter).ConfigureAwait(false)).ToHashSet();
                 }
 
                 response.Admins = admins.Count;
@@ -155,7 +156,7 @@ namespace Jellyfin.Plugin.LDAP_Auth.Api
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-        public IActionResult LdapUserSearch([FromBody] UserSearchAttributes body)
+        public async Task<IActionResult> LdapUserSearch([FromBody] UserSearchAttributes body)
         {
             var configuration = LdapPlugin.Instance.Configuration;
             configuration.LdapSearchAttributes = body.LdapSearchAttributes;
@@ -169,7 +170,7 @@ namespace Jellyfin.Plugin.LDAP_Auth.Api
 
             try
             {
-                var user = _ldapAuthenticationProvider.LocateLdapUser(body.TestSearchUsername);
+                var user = await _ldapAuthenticationProvider.LocateLdapUser(body.TestSearchUsername).ConfigureAwait(false);
                 response.LocatedDn = user?.Dn;
             }
             catch (AuthenticationException e)
