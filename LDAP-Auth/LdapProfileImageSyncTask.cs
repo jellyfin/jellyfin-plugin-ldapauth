@@ -102,7 +102,7 @@ namespace Jellyfin.Plugin.LDAP_Auth
                 LdapEntry ldapUser;
                 try
                 {
-                    ldapUser = ldapAuthProvider.LocateLdapUser(configUser.LdapUid);
+                    ldapUser = await ldapAuthProvider.LocateLdapUser(configUser.LdapUid).ConfigureAwait(false);
                 }
                 catch (AuthenticationException)
                 {

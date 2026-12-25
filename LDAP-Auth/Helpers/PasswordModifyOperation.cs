@@ -60,7 +60,7 @@ namespace Jellyfin.Plugin.LDAP_Auth.Helpers
         /// error response instead.
         /// </param>
         public PasswordModifyOperation(string userIdentity, string oldPasswd, string newPasswd)
-            : base(LdapKnownOids.Extensions.ModifyPassword, null)
+            : base(LdapKnownOids.Extensions.PasswordModify, null)
         {
             var sequence = new Asn1Sequence(3);
 
