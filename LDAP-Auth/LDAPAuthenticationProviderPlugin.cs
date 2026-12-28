@@ -90,7 +90,7 @@ namespace Jellyfin.Plugin.LDAP_Auth
         {
             var userManager = _applicationHost.Resolve<IUserManager>();
             User user = null;
-            var ldapUser = LocateLdapUser(username);
+            var ldapUser = await LocateLdapUser(username).ConfigureAwait(false);
             var ldapUid = GetAttribute(ldapUser, UidAttr)?.StringValue;
             _logger.LogDebug("Got ldapUid: {LdapUid}", ldapUid);
             var ldapUsername = GetAttribute(ldapUser, UsernameAttr)?.StringValue;
@@ -134,7 +134,7 @@ namespace Jellyfin.Plugin.LDAP_Auth
                 }
             }
 
-            using (var currentUserConnection = ConnectToLdap(ldapUser.Dn, password))
+            using (var currentUserConnection = await ConnectToLdap(ldapUser.Dn, password).ConfigureAwait(false))
             {
                 if (!currentUserConnection.Bound)
                 {
@@ -148,7 +148,7 @@ namespace Jellyfin.Plugin.LDAP_Auth
 
             if (!string.IsNullOrEmpty(AdminFilter) && !string.Equals(AdminFilter, "_disabled_", StringComparison.Ordinal))
             {
-                using var ldapClient = ConnectToLdap();
+                using var ldapClient = await ConnectToLdap().ConfigureAwait(false);
 
                 ldapClient.Constraints = GetSearchConstraints(
                     ldapClient,
@@ -163,23 +163,23 @@ namespace Jellyfin.Plugin.LDAP_Auth
                         adminBaseDn = LdapPlugin.Instance.Configuration.LdapBaseDn;
                     }
 
-                    var ldapUsers = ldapClient.Search(
+                    var ldapUsers = await ldapClient.SearchAsync(
                         adminBaseDn,
                         LdapConnection.ScopeSub,
                         AdminFilter.Replace("{username}", LdapUtils.SanitizeFilter(ldapUsername), StringComparison.OrdinalIgnoreCase),
                         Array.Empty<string>(),
-                        false);
+                        false).ConfigureAwait(false);
 
                     if (EnableAdminFilterMemberUid)
                     {
-                        ldapIsAdmin = ldapUsers.HasMore();
+                        ldapIsAdmin = await ldapUsers.HasMoreAsync().ConfigureAwait(false);
                     }
                     else
                     {
                         var foundUser = false;
-                        while (ldapUsers.HasMore() && !foundUser)
+                        while (await ldapUsers.HasMoreAsync().ConfigureAwait(false) && !foundUser)
                         {
-                            var currentUser = ldapUsers.Next();
+                            var currentUser = await ldapUsers.NextAsync().ConfigureAwait(false);
                             if (string.Equals(ldapUser.Dn, currentUser.Dn, StringComparison.Ordinal))
                             {
                                 ldapIsAdmin = true;
@@ -292,23 +292,23 @@ namespace Jellyfin.Plugin.LDAP_Auth
         /// <returns>Completed Task notification.</returns>
         /// <exception cref="NotImplementedException">Thrown if AllowPassChange set to false.</exception>
         /// <exception cref="InvalidOperationException">Thrown if LdapPasswordAttribute field is null or empty.</exception>
-        public Task ChangePassword(User user, string newPassword)
+        public async Task ChangePassword(User user, string newPassword)
         {
             if (!LdapPlugin.Instance.Configuration.AllowPassChange)
             {
                 throw new NotImplementedException();
             }
 
-            var ldapUser = LocateLdapUser(user.Username);
-            var ldapClient = ConnectToLdap();
-            var rootDse = ldapClient.GetRootDseInfo();
+            var ldapUser = await LocateLdapUser(user.Username).ConfigureAwait(false);
+            var ldapClient = await ConnectToLdap().ConfigureAwait(false);
+            var rootDse = await ldapClient.GetRootDseInfoAsync().ConfigureAwait(false);
 
             // If supported, ask the server to change the password for us
-            if (rootDse.SupportsExtension(LdapKnownOids.Extensions.ModifyPassword))
+            if (rootDse.SupportsExtension(LdapKnownOids.Extensions.PasswordModify))
             {
                 var passMod = new PasswordModifyOperation(ldapUser.Dn, null, newPassword);
 
-                ldapClient.ExtendedOperation(passMod);
+                await ldapClient.ExtendedOperationAsync(passMod).ConfigureAwait(false);
             }
 
             // Otherwise, try to write the to the password attribute manually
@@ -318,7 +318,7 @@ namespace Jellyfin.Plugin.LDAP_Auth
                 var ldapAttr = new LdapAttribute(passAttr, newPassword);
                 var ldapMod = new LdapModification(LdapModification.Replace, ldapAttr);
 
-                ldapClient.Modify(ldapUser.Dn, ldapMod);
+                await ldapClient.ModifyAsync(ldapUser.Dn, ldapMod).ConfigureAwait(false);
             }
 
             // If there is no attribute defined, then the administrator has not told us how to change passwords!
@@ -326,8 +326,6 @@ namespace Jellyfin.Plugin.LDAP_Auth
             {
                 throw new InvalidOperationException("Password attribute is not set");
             }
-
-            return Task.CompletedTask;
         }
 
         /// <summary>
@@ -420,9 +418,9 @@ namespace Jellyfin.Plugin.LDAP_Auth
         /// <returns>The user DNs from the search results.</returns>
         /// <exception cref="AuthenticationException">Thrown on failure to connect or bind to LDAP server.</exception>
         /// <exception cref="LdapException">Thrown on failure to execute the search.</exception>
-        public IEnumerable<string> GetFilteredUsers(string filter)
+        public async Task<IReadOnlyList<string>> GetFilteredUsers(string filter)
         {
-            using var ldapClient = ConnectToLdap();
+            using var ldapClient = await ConnectToLdap().ConfigureAwait(false);
 
             ldapClient.Constraints = GetSearchConstraints(
                 ldapClient,
@@ -431,15 +429,15 @@ namespace Jellyfin.Plugin.LDAP_Auth
 
             try
             {
-                var ldapUsers = ldapClient.Search(
+                var ldapUsers = await ldapClient.SearchAsync(
                     LdapPlugin.Instance.Configuration.LdapBaseDn,
                     LdapConnection.ScopeSub,
                     filter,
                     new[] { UsernameAttr, UidAttr },
-                    false);
+                    false).ConfigureAwait(false);
 
-                // ToList to ensure enumeration is complete before the connection is closed
-                return ldapUsers.Select(u => u.Dn).ToList();
+                // ToListAsync to ensure enumeration is complete before the connection is closed
+                return await ldapUsers.Select(u => u.Dn).ToListAsync().ConfigureAwait(false);
             }
             catch (LdapException e)
             {
@@ -454,9 +452,9 @@ namespace Jellyfin.Plugin.LDAP_Auth
         /// <param name="username">The username to search.</param>
         /// <returns>The located user or null if not found.</returns>
         /// <exception cref="AuthenticationException">Thrown on failure to connect or bind to LDAP server.</exception>
-        public LdapEntry LocateLdapUser(string username)
+        public async Task<LdapEntry> LocateLdapUser(string username)
         {
-            using var ldapClient = ConnectToLdap();
+            using var ldapClient = await ConnectToLdap().ConfigureAwait(false);
 
             if (!ldapClient.Connected)
             {
@@ -513,12 +511,12 @@ namespace Jellyfin.Plugin.LDAP_Auth
 
             try
             {
-                ldapUsers = ldapClient.Search(
+                ldapUsers = await ldapClient.SearchAsync(
                     LdapPlugin.Instance.Configuration.LdapBaseDn,
                     LdapConnection.ScopeSub,
                     realSearchFilter,
                     attrs,
-                    false);
+                    false).ConfigureAwait(false);
             }
             catch (LdapException e)
             {
@@ -526,11 +524,11 @@ namespace Jellyfin.Plugin.LDAP_Auth
                 throw new AuthenticationException("Error completing LDAP login while applying user filter.");
             }
 
-            if (ldapUsers.HasMore())
+            if (await ldapUsers.HasMoreAsync().ConfigureAwait(false))
             {
-                LdapEntry ldapUser = ldapUsers.Next();
+                LdapEntry ldapUser = await ldapUsers.NextAsync().ConfigureAwait(false);
 
-                if (ldapUsers.HasMore())
+                if (await ldapUsers.HasMoreAsync().ConfigureAwait(false))
                 {
                     _logger.LogWarning("More than one LDAP result matched; using first result only.");
                 }
@@ -630,7 +628,7 @@ namespace Jellyfin.Plugin.LDAP_Auth
             return constraints;
         }
 
-        private LdapConnection ConnectToLdap(string userDn = null, string userPassword = null)
+        private async Task<LdapConnection> ConnectToLdap(string userDn = null, string userPassword = null)
         {
             bool initialConnection = userDn == null;
             if (initialConnection)
@@ -643,14 +641,14 @@ namespace Jellyfin.Plugin.LDAP_Auth
             var ldapClient = new LdapConnection(GetConnectionOptions());
             try
             {
-                ldapClient.Connect(LdapPlugin.Instance.Configuration.LdapServer, LdapPlugin.Instance.Configuration.LdapPort);
+                await ldapClient.ConnectAsync(LdapPlugin.Instance.Configuration.LdapServer, LdapPlugin.Instance.Configuration.LdapPort).ConfigureAwait(false);
                 if (LdapPlugin.Instance.Configuration.UseStartTls)
                 {
-                    ldapClient.StartTls();
+                    await ldapClient.StartTlsAsync().ConfigureAwait(false);
                 }
 
                 _logger.LogDebug("Trying bind as user {UserDn}", userDn);
-                ldapClient.Bind(userDn, userPassword);
+                await ldapClient.BindAsync(userDn, userPassword).ConfigureAwait(false);
             }
             catch (Exception e)
             {
@@ -670,7 +668,7 @@ namespace Jellyfin.Plugin.LDAP_Auth
         /// Tests the server connection and bind settings.
         /// </summary>
         /// <returns>A string reporting the result of the sequence of connection steps.</returns>
-        public ServerTestResponse TestServerBind()
+        public async Task<ServerTestResponse> TestServerBind()
         {
             const string Started = "Testing...";
             const string Success = "Success";
@@ -683,33 +681,33 @@ namespace Jellyfin.Plugin.LDAP_Auth
             {
                 response.Connect = Started;
                 using var ldapClient = new LdapConnection(connectionOptions);
-                ldapClient.Connect(configuration.LdapServer, configuration.LdapPort);
+                await ldapClient.ConnectAsync(configuration.LdapServer, configuration.LdapPort).ConfigureAwait(false);
                 response.Connect = Success;
 
                 if (configuration.UseStartTls)
                 {
                     response.StartTls = Started;
-                    ldapClient.StartTls();
+                    await ldapClient.StartTlsAsync().ConfigureAwait(false);
                     response.StartTls = Success;
                 }
 
                 response.Bind = Started;
-                ldapClient.Bind(configuration.LdapBindUser, configuration.LdapBindPassword);
+                await ldapClient.BindAsync(configuration.LdapBindUser, configuration.LdapBindPassword).ConfigureAwait(false);
                 response.Bind = ldapClient.Bound ? Success : "Anonymous";
 
                 response.BaseSearch = Started;
-                var entries = ldapClient.Search(
+                var entries = await ldapClient.SearchAsync(
                     configuration.LdapBaseDn,
                     LdapConnection.ScopeSub,
                     string.Empty,
                     Array.Empty<string>(),
-                    false);
+                    false).ConfigureAwait(false);
 
                 // entries.Count is unreliable (timing issue?), iterate to count
                 var count = 0;
-                while (entries.HasMore())
+                while (await entries.HasMoreAsync().ConfigureAwait(false))
                 {
-                    entries.Next();
+                    await entries.NextAsync().ConfigureAwait(false);
                     count++;
                 }
 
